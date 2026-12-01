@@ -8,6 +8,8 @@ namespace Puppy.Hubs;
 
 // Client events:
 //   "ReceiveMessage" (roomId, ShortMessagesDto) — to everyone who joined the room
+//   "MessagesRead"   (roomId, readerId)         — readerId has read everything sent to them
+//   "ChatMessage"    (roomId, ShortMessagesDto) — to both room members, for the chat list
 //   "ChatUpdated"    (roomId)                   — to both room members, for the chat list
 [Authorize]
 public class ChatHub(IChatRepository chatRepository) : Hub
@@ -47,6 +49,22 @@ public class ChatHub(IChatRepository chatRepository) : Hub
         return await BroadcastMessage(Clients, room, created!);
     }
 
+    public async Task MarkRead(string roomId)
+    {
+        var room = await chatRepository.GetRoomById(roomId);
+        if (room == null || (room.User1.Id != CurrentUserId && room.User2.Id != CurrentUserId))
+            throw new HubException("Room not found");
+
+        if (await chatRepository.MarkRoomRead(roomId, CurrentUserId) > 0)
+            await BroadcastRead(Clients, room, CurrentUserId);
+    }
+
+    public static async Task BroadcastRead(IHubClients<IClientProxy> clients, BiggestRoomDto room, int readerId)
+    {
+        await clients.Group(room.RoomId!).SendAsync("MessagesRead", room.RoomId, readerId);
+        await clients.Groups(UserGroup(room.User1.Id), UserGroup(room.User2.Id)).SendAsync("ChatUpdated", room.RoomId);
+    }
+
     public static async Task<ShortMessagesDto> BroadcastMessage(IHubClients<IClientProxy> clients, BiggestRoomDto room, ChatMessage message)
     {
         var dto = new ShortMessagesDto
@@ -58,7 +76,7 @@ public class ChatHub(IChatRepository chatRepository) : Hub
             IsRead = message.IsRead
         };
         await clients.Group(room.RoomId!).SendAsync("ReceiveMessage", room.RoomId, dto);
-        await clients.Groups(UserGroup(room.User1.Id), UserGroup(room.User2.Id)).SendAsync("ChatUpdated", room.RoomId);
+        await clients.Groups(UserGroup(room.User1.Id), UserGroup(room.User2.Id)).SendAsync("ChatMessage", room.RoomId, dto);
         return dto;
     }
 }

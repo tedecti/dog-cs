@@ -150,10 +150,39 @@ public class ChatController(IChatRepository _chatRepository, IMapper _mapper, IH
     [HttpPut("message/{messageId}/read")]
     public async Task<IActionResult> ReadMessage(int messageId)
     {
-        var msg = await _chatRepository.SetMessageRead(messageId);
-        if (!msg)
+        var userId = Convert.ToInt32(HttpContext.User.Identity?.Name);
+        var message = await _chatRepository.GetMessageById(messageId);
+        if (message is null)
         {
             return NotFound();
+        }
+        var room = await _chatRepository.GetRoomById(message.RoomId);
+        if (room is null || (room.User1.Id != userId && room.User2.Id != userId))
+        {
+            return NotFound();
+        }
+        if (message.UserId == userId || message.IsRead)
+        {
+            return NoContent();
+        }
+        await _chatRepository.SetMessageRead(messageId);
+        await ChatHub.BroadcastRead(_hub.Clients, room, userId);
+        return NoContent();
+    }
+
+    [Authorize]
+    [HttpPut("{roomId}/read")]
+    public async Task<IActionResult> ReadRoom(string roomId)
+    {
+        var userId = Convert.ToInt32(HttpContext.User.Identity?.Name);
+        var room = await _chatRepository.GetRoomById(roomId);
+        if (room is null || (room.User1.Id != userId && room.User2.Id != userId))
+        {
+            return NotFound();
+        }
+        if (await _chatRepository.MarkRoomRead(roomId, userId) > 0)
+        {
+            await ChatHub.BroadcastRead(_hub.Clients, room, userId);
         }
         return NoContent();
     }

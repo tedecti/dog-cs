@@ -242,9 +242,13 @@ public class ChatRepository(AppDbContext context) : IChatRepository
                 RoomId = room.RoomId,
                 User1 = user1,
                 User2 = user2,
-                Message = messageDto
+                Message = messageDto,
+                UnreadCount = room.ChatMessages.Count(m => m.UserId != userId && !m.IsRead)
             };
-        }).ToList();
+        })
+        // Chats with the newest messages first, empty ones at the end.
+        .OrderByDescending(r => r.Message?.Timestamp ?? DateTime.MinValue)
+        .ToList();
         return roomDtos;
     }
     public async Task<bool> SetMessageRead(int messageId)
@@ -255,6 +259,14 @@ public class ChatRepository(AppDbContext context) : IChatRepository
         await context.SaveChangesAsync();
         Console.WriteLine(message.IsRead);
         return true;
+    }
+
+    // Marks every message in the room sent to readerId as read.
+    public async Task<int> MarkRoomRead(string roomId, int readerId)
+    {
+        return await _context.ChatMessage
+            .Where(m => m.RoomId == roomId && m.UserId != readerId && !m.IsRead)
+            .ExecuteUpdateAsync(s => s.SetProperty(m => m.IsRead, true));
     }
 
     public async Task<string?> GetAnyRoomBetweenUsers(int user1, int user2)

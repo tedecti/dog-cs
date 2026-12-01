@@ -15,5 +15,6 @@ public interface IChatRepository
     Task<List<FullRoomDto>> GetRoomsByUser(int userId);
     Task<ChatRoom?> CreateRoom(int user1Id, int user2Id);
     Task<bool> SetMessageRead(int messageId);
+    Task<int> MarkRoomRead(string roomId, int readerId);
     Task<string?> GetAnyRoomBetweenUsers(int user1, int user2);
 }
