@@ -1,56 +1,64 @@
+using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.SignalR;
-using Puppy.Data;
 using Puppy.Models;
-using static System.DateTime;
+using Puppy.Models.Dto.ChatDto;
+using Puppy.Repositories.Interfaces;
 
 namespace Puppy.Hubs;
 
-public class ChatHub(AppDbContext context) : Hub
+// Client events:
+//   "ReceiveMessage" (roomId, ShortMessagesDto) — to everyone who joined the room
+//   "ChatUpdated"    (roomId)                   — to both room members, for the chat list
+[Authorize]
+public class ChatHub(IChatRepository chatRepository) : Hub
 {
-    private readonly AppDbContext _context = context;
-    public async Task SendMessage(string roomId, string msg)
+    private int CurrentUserId => Convert.ToInt32(Context.User?.Identity?.Name);
+
+    public static string UserGroup(int userId) => $"user-{userId}";
+
+    public override async Task OnConnectedAsync()
     {
-        var user = Convert.ToInt32(Context.User?.Identity?.Name);
-        var chatMessage = new ChatMessage
+        await Groups.AddToGroupAsync(Context.ConnectionId, UserGroup(CurrentUserId));
+        await base.OnConnectedAsync();
+    }
+
+    public async Task JoinRoom(string roomId)
+    {
+        var room = await chatRepository.GetRoomById(roomId);
+        if (room == null || (room.User1.Id != CurrentUserId && room.User2.Id != CurrentUserId))
+            throw new HubException("Room not found");
+
+        await Groups.AddToGroupAsync(Context.ConnectionId, roomId);
+    }
+
+    public Task LeaveRoom(string roomId) =>
+        Groups.RemoveFromGroupAsync(Context.ConnectionId, roomId);
+
+    public async Task<ShortMessagesDto> SendMessage(string roomId, string message)
+    {
+        if (string.IsNullOrWhiteSpace(message))
+            throw new HubException("Message is empty");
+
+        var room = await chatRepository.GetRoomById(roomId);
+        if (room == null || (room.User1.Id != CurrentUserId && room.User2.Id != CurrentUserId))
+            throw new HubException("Room not found");
+
+        var created = await chatRepository.CreateMessage(roomId, CurrentUserId, new SendMessageDto { Message = message });
+        return await BroadcastMessage(Clients, room, created!);
+    }
+
+    public static async Task<ShortMessagesDto> BroadcastMessage(IHubClients<IClientProxy> clients, BiggestRoomDto room, ChatMessage message)
+    {
+        var dto = new ShortMessagesDto
         {
-            RoomId = roomId,
-            UserId = user,
-            Message = msg,
-            Timestamp = UtcNow
+            Id = message.Id,
+            UserId = message.UserId,
+            Message = message.Message,
+            Timestamp = message.Timestamp,
+            IsRead = message.IsRead
         };
-
-        _context.ChatMessage.Add(chatMessage);
-        await _context.SaveChangesAsync();
-        await Clients.Group(roomId).SendAsync("ReceiveMessage", user, msg);
-    }
-
-    public async Task JoinRoom(int user2)
-    {
-        var user1 = Convert.ToInt32(Context.User?.Identity?.Name);
-        {
-            var roomId = GenerateRoomId(user1, user2);
-            var room = await _context.ChatRoom.FindAsync(roomId);
-
-            if (room == null)
-            {
-                room = new ChatRoom
-                {
-                    RoomId = roomId,
-                    User1Id = user1,
-                    User2Id = user2
-                };
-                _context.ChatRoom.Add(room);
-                await _context.SaveChangesAsync();
-            }
-
-            await Groups.AddToGroupAsync(Context.ConnectionId, roomId);
-        }
-    }
-    private static string GenerateRoomId(int user1, int user2)
-    {
-        var users = new[] { user1, user2 };
-        Array.Sort(users);
-        return string.Join("-", users);
+        await clients.Group(room.RoomId!).SendAsync("ReceiveMessage", room.RoomId, dto);
+        await clients.Groups(UserGroup(room.User1.Id), UserGroup(room.User2.Id)).SendAsync("ChatUpdated", room.RoomId);
+        return dto;
     }
 }
-

@@ -1,6 +1,8 @@
 using AutoMapper;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.SignalR;
+using Puppy.Hubs;
 using Puppy.Models;
 using Puppy.Models.Dto.ChatDto;
 using Puppy.Repositories.Interfaces;
@@ -8,7 +10,7 @@ using Puppy.Repositories.Interfaces;
 namespace Puppy.Controllers;
 [ApiController]
 [Route("api/chat")]
-public class ChatController(IChatRepository _chatRepository, IMapper _mapper) : Controller
+public class ChatController(IChatRepository _chatRepository, IMapper _mapper, IHubContext<ChatHub> _hub) : Controller
 {
     [Authorize]
     [HttpGet("{roomId}")]
@@ -24,8 +26,14 @@ public class ChatController(IChatRepository _chatRepository, IMapper _mapper) : 
     public async Task<IActionResult> SendMessage(string roomId, [FromBody]SendMessageDto sendMessageDto)
     {
         var userId = Convert.ToInt32(HttpContext.User.Identity?.Name);
-        await _chatRepository.CreateMessage(roomId, userId, sendMessageDto);
-        return StatusCode(201);
+        var room = await _chatRepository.GetRoomById(roomId);
+        if (room is null || (room.User1.Id != userId && room.User2.Id != userId))
+        {
+            return NotFound();
+        }
+        var message = await _chatRepository.CreateMessage(roomId, userId, sendMessageDto);
+        var response = await ChatHub.BroadcastMessage(_hub.Clients, room, message!);
+        return StatusCode(201, response);
     }
 
     [Authorize]
