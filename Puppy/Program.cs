@@ -1,11 +1,9 @@
-using System.Data;
 using Microsoft.AspNetCore.Authentication.JwtBearer;
+using Microsoft.EntityFrameworkCore;
 using Microsoft.IdentityModel.Tokens;
 using System.Text;
 using System.Text.Json.Serialization;
-using Microsoft.AspNetCore.SignalR;
 using Microsoft.OpenApi.Models;
-using Npgsql;
 using Puppy.Data;
 using Puppy.Hubs;
 using Puppy.Repositories;
@@ -37,15 +35,21 @@ namespace Puppy
             builder.Services.AddScoped<ISearchRepository, SearchRepository>();
             builder.Services.AddScoped<IChatRepository, ChatRepository>();
 
-            builder.Services.AddCors(o => o.AddPolicy("MyPolicy", builder =>
+            var corsOrigins = builder.Configuration.GetSection("Cors:Origins").Get<string[]>() ?? [];
+            builder.Services.AddCors(o => o.AddPolicy("MyPolicy", policy =>
             {
-                builder.WithOrigins("https://admin-panel-lime-three.vercel.app", "http://localhost:3000")
-                    .AllowAnyMethod()
+                if (builder.Environment.IsDevelopment())
+                    policy.SetIsOriginAllowed(_ => true);
+                else
+                    policy.WithOrigins(corsOrigins);
+                policy.AllowAnyMethod()
                     .AllowCredentials()
                     .AllowAnyHeader();
             }));
 
             var key = builder.Configuration.GetValue<string>("ApiSettings:Secret");
+            if (string.IsNullOrWhiteSpace(key))
+                throw new InvalidOperationException("ApiSettings:Secret is not configured");
 
             builder.Services.AddAuthentication(x =>
             {
@@ -62,7 +66,20 @@ namespace Puppy
                     ValidateIssuerSigningKey = true,
                     IssuerSigningKey = new SymmetricSecurityKey(Encoding.ASCII.GetBytes(key))
                 };
+                // SignalR clients pass the token via query string
+                x.Events = new JwtBearerEvents
+                {
+                    OnMessageReceived = context =>
+                    {
+                        var accessToken = context.Request.Query["access_token"];
+                        if (!string.IsNullOrEmpty(accessToken) && context.HttpContext.Request.Path.StartsWithSegments("/chat"))
+                            context.Token = accessToken;
+                        return Task.CompletedTask;
+                    }
+                };
             });
+
+            builder.Services.AddSignalR();
 
 
             builder.Services.AddControllers().AddJsonOptions(options =>
@@ -70,7 +87,6 @@ namespace Puppy
                 options.JsonSerializerOptions.ReferenceHandler = ReferenceHandler.IgnoreCycles;
                 options.JsonSerializerOptions.WriteIndented = true;
             });
-            ;
 
             builder.Services.AddAutoMapper(AppDomain.CurrentDomain.GetAssemblies());
 
@@ -105,17 +121,23 @@ namespace Puppy
 
             var app = builder.Build();
 
+            using (var scope = app.Services.CreateScope())
+            {
+                scope.ServiceProvider.GetRequiredService<AppDbContext>().Database.Migrate();
+            }
+
             app.UseSwagger();
             app.UseSwaggerUI(c => c.SwaggerEndpoint("/swagger/v1/swagger.json", "Lotus.API.Integration v1"));
 
 
-            app.UseHttpsRedirection();
+            if (!app.Environment.IsDevelopment())
+                app.UseHttpsRedirection();
 
-
+            app.UseCors("MyPolicy");
             app.UseAuthentication();
             app.UseAuthorization();
             app.MapControllers();
-            app.UseCors("MyPolicy");
+            app.MapHub<ChatHub>("/chat");
             app.Run();
         }
     }

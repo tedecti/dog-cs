@@ -1,0 +1,51 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: puppy
+      POSTGRES_USER: puppy
+      POSTGRES_PASSWORD: puppy
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U puppy -d puppy"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # S3-compatible storage (MinIO images are no longer published; RustFS is a drop-in replacement)
+  minio:
+    image: rustfs/rustfs:latest
+    command: ["/data"]
+    environment:
+      RUSTFS_ACCESS_KEY: minioadmin
+      RUSTFS_SECRET_KEY: minioadmin
+      RUSTFS_CONSOLE_ENABLE: "true"
+    ports:
+      - "9000:9000"
+      - "9001:9001"
+    volumes:
+      - miniodata:/data
+
+  api:
+    build: .
+    depends_on:
+      postgres:
+        condition: service_healthy
+      minio:
+        condition: service_started
+    environment:
+      ASPNETCORE_ENVIRONMENT: Development
+      ConnectionStrings__dogString: "Host=postgres;Port=5432;Database=puppy;Username=puppy;Password=puppy"
+      Minio__Endpoint: "minio:9000"
+      Minio__AccessKey: minioadmin
+      Minio__SecretKey: minioadmin
+      Minio__UseSSL: "false"
+    ports:
+      - "5218:8080"
+
+volumes:
+  pgdata:
+  miniodata:

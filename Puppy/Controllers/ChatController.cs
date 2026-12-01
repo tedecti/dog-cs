@@ -36,12 +36,22 @@ public class ChatController(IChatRepository _chatRepository, IMapper _mapper) : 
         var chat = await _chatRepository.GetRoomById(roomId);
         var message = await _chatRepository.GetMessageById(messageId);
 
+        if (message is null)
+        {
+            return NotFound();
+        }
+
         if(message.UserId != userId)
         {
             return Unauthorized();
         }
         
-        if (chat is null && chat.User1.Id != userId)
+        if (chat is null)
+        {
+            return NotFound();
+        }
+
+        if (chat.User1.Id != userId && chat.User2.Id != userId)
         {
             return Unauthorized();
         }
@@ -56,12 +66,22 @@ public class ChatController(IChatRepository _chatRepository, IMapper _mapper) : 
     {
         var userId = Convert.ToInt32(HttpContext.User.Identity?.Name);
         var chat = await _chatRepository.GetRoomById(roomId);
-        if (chat is null && chat.User1.Id != userId)
+        if (chat is null)
+        {
+            return NotFound();
+        }
+
+        if (chat.User1.Id != userId && chat.User2.Id != userId)
         {
             return Unauthorized();
         }
         
         var message = await _chatRepository.GetMessageById(messageId);
+
+        if (message is null)
+        {
+            return NotFound();
+        }
 
         if(message.UserId != userId)
         {

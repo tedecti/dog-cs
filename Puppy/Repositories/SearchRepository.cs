@@ -16,16 +16,25 @@ public class SearchRepository : ISearchRepository
 
     public async Task<IEnumerable<Post>> SearchPosts(string query)
     {
-        var postResult = await _context.Post.Include(x => x.User).Where(p =>
-                p.Title.ToLower().Contains(query.ToLower()))
+        var q = query.Trim().ToLower();
+        return await _context.Post
+            .Include(x => x.User)
+            .Where(p => p.Title.ToLower().Contains(q) ||
+                        (p.Description != null && p.Description.ToLower().Contains(q)))
+            .OrderByDescending(p => p.UploadDate)
             .ToListAsync();
-        return postResult;
     }
 
     public async Task<IEnumerable<User>> SearchUsers(string query)
     {
-        var userResult = await _context.Users.Where(u => u.Username.ToLower().Contains(query.ToLower()))
+        var q = query.Trim().TrimStart('@').ToLower();
+        // Id 0 is the built-in PetPaw system account, not a real user.
+        return await _context.Users
+            .Where(u => u.Id != 0 &&
+                        (u.Username.ToLower().Contains(q) ||
+                         u.FirstName.ToLower().Contains(q) ||
+                         u.LastName.ToLower().Contains(q) ||
+                         (u.FirstName + " " + u.LastName).ToLower().Contains(q)))
             .ToListAsync();
-        return userResult;
     }
 }

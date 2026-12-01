@@ -22,8 +22,11 @@ public class SearchController : ControllerBase
     }
 
     [HttpGet]
-    public async Task<IActionResult> Search([FromQuery] string query)
+    public async Task<IActionResult> Search([FromQuery] string? query)
     {
+        if (string.IsNullOrWhiteSpace(query))
+            return Ok(new { Posts = Array.Empty<GetPostDto>(), Users = Array.Empty<ShortUserDto>() });
+
         var postResult = await _searchRepository.SearchPosts(query);
         var postDtos = _mapper.Map<IEnumerable<GetPostDto>>(postResult);
         var userResult = await _searchRepository.SearchUsers(query);

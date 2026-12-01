@@ -1,4 +1,20 @@
 # Puppy Paw
+
+## Quick start (local)
+
+```bash
+docker compose up -d --build     # postgres + S3 storage (RustFS) + api
+```
+
+- API: http://localhost:5218 (Swagger: http://localhost:5218/swagger)
+- S3 console: http://localhost:9001 (minioadmin / minioadmin)
+- Migrations run automatically on startup.
+
+To run the API from the IDE instead: `docker compose up -d postgres minio`, then
+`dotnet run --project Puppy --launch-profile http`. Settings live in `Puppy/appsettings.json`
+(dev defaults); override with env vars, e.g. `ConnectionStrings__dogString`, `ApiSettings__Secret`,
+`Minio__Endpoint`, `Minio__UseSSL`.
+
 ### --- OUTDATED ---
 > [!IMPORTANT]
 > **__Requirements__ for this WEB API**:

@@ -1,6 +1,4 @@
-﻿using System.Net;
-using Minio;
-using Minio.DataModel;
+﻿using Minio;
 using Minio.DataModel.Args;
 using Minio.Exceptions;
 using Puppy.Config;
@@ -12,11 +10,17 @@ namespace Puppy.Repositories
     public class FileRepository : IFileRepository
     {
         private const string BucketName = "puppy";
-        private readonly IConfiguration _configuration;
+        private readonly IMinioClient _minioClient;
 
         public FileRepository(IConfiguration configuration)
         {
-            _configuration = configuration;
+            var storageConfig = configuration.GetSection("Minio").Get<MinioStorageConfig>()
+                                ?? throw new InvalidOperationException("Minio configuration section is missing");
+            _minioClient = new MinioClient()
+                .WithEndpoint(storageConfig.Endpoint)
+                .WithCredentials(storageConfig.AccessKey, storageConfig.SecretKey)
+                .WithSSL(storageConfig.UseSSL)
+                .Build();
         }
 
         public async Task<string> SaveFile(IFormFile file)
@@ -33,37 +37,34 @@ namespace Puppy.Repositories
             return await DownloadFileFromStorage(fileName);
         }
 
+        private async Task EnsureBucketExists()
+        {
+            var exists = await _minioClient.BucketExistsAsync(new BucketExistsArgs().WithBucket(BucketName));
+            if (!exists)
+            {
+                await _minioClient.MakeBucketAsync(new MakeBucketArgs().WithBucket(BucketName));
+            }
+        }
+
         private async Task<bool> UploadFileToStorage(Stream fileStream, string fileName)
         {
             const string contentType = "application/octet-stream";
-            var storageConfig = _configuration.GetSection("Minio").Get<MinioStorageConfig>();
 
             if (fileStream.CanSeek)
                 fileStream.Position = 0;
             try
             {
-                var minioClient = new MinioClient()
-                    .WithEndpoint(storageConfig.Endpoint)
-                    .WithCredentials(storageConfig.AccessKey, storageConfig.SecretKey)
-                    .WithSSL()
-                    .Build();
-                var bArgs = new BucketExistsArgs().WithBucket("puppy");
-                var existsBucketsAsync = minioClient.BucketExistsAsync(bArgs);
-                if (existsBucketsAsync != null)
-                {
-                    var args = new MakeBucketArgs().WithBucket("puppy");
-                    await minioClient.MakeBucketAsync(args);
-                }
+                await EnsureBucketExists();
 
                 var upload = new PutObjectArgs()
                     .WithBucket(BucketName)
                     .WithObject(fileName)
                     .WithStreamData(fileStream)
-                    .WithObjectSize(fileStream.Length);
-                await minioClient.PutObjectAsync(upload);
+                    .WithObjectSize(fileStream.Length)
+                    .WithContentType(contentType);
+                await _minioClient.PutObjectAsync(upload);
                 return true;
             }
-
             catch (Exception e)
             {
                 Console.WriteLine(e);
@@ -71,37 +72,26 @@ namespace Puppy.Repositories
             }
         }
 
-        private async Task<MemoryStream> DownloadFileFromStorage(string fileName)
+        private async Task<MemoryStream?> DownloadFileFromStorage(string fileName)
         {
-            var storageConfig = _configuration.GetSection("Minio").Get<MinioStorageConfig>();
-            var minioClient = new MinioClient()
-                .WithEndpoint(storageConfig.Endpoint)
-                .WithCredentials(storageConfig.AccessKey, storageConfig.SecretKey)
-                .WithSSL()
-                .Build();
-
-            var statObjectArgs = new StatObjectArgs()
-                .WithBucket(BucketName)
-                .WithObject(fileName);
-
             var memoryStream = new MemoryStream();
             try
             {
                 var getObjectArgs = new GetObjectArgs()
                     .WithBucket(BucketName)
                     .WithObject(fileName)
-                    .WithCallbackStream( stream =>
+                    .WithCallbackStream(stream =>
                     {
                         stream.CopyTo(memoryStream);
                         memoryStream.Seek(0, SeekOrigin.Begin);
                     });
-                await minioClient.GetObjectAsync(getObjectArgs);
+                await _minioClient.GetObjectAsync(getObjectArgs);
 
                 return memoryStream;
             }
             catch (Exception e)
             {
-                Console.WriteLine(e);
+                Console.WriteLine(e.Message);
             }
 
             return null;
@@ -109,21 +99,15 @@ namespace Puppy.Repositories
 
         public async Task<bool> DeleteFileFromStorage(string fileName)
         {
-            var storageConfig = _configuration.GetSection("Minio").Get<MinioStorageConfig>();
-            var minioClient = new MinioClient()
-                .WithEndpoint(storageConfig?.Endpoint)
-                .WithCredentials(storageConfig?.AccessKey, storageConfig?.SecretKey)
-                .WithSSL()
-                .Build();
             try
             {
                 var args = new RemoveObjectArgs()
                     .WithBucket(BucketName)
                     .WithObject(fileName);
-                await minioClient.RemoveObjectAsync(args);
+                await _minioClient.RemoveObjectAsync(args);
                 return true;
             }
-            catch (MinioException e)
+            catch (MinioException)
             {
                 return false;
             }

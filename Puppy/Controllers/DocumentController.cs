@@ -108,7 +108,7 @@ namespace Puppy.Controllers
         // PUT: api/Document/5
         [HttpPut("{id}")]
         [Authorize]
-        public async Task<IActionResult> PutDocument(UpdateDocumentDto updateDocumentDto, int id)
+        public async Task<IActionResult> PutDocument([FromForm] UpdateDocumentDto updateDocumentDto, int id)
         {
             await _documentRepository.EditDocument(updateDocumentDto, id);
             return NoContent();
